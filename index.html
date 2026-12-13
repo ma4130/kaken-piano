@@ -104,6 +104,16 @@
   #panel .hint { color: #999; font-size: 12px; }
   #camPreview { width: 100%; background: #000; border-radius: 6px; margin-top: 8px; display: block; }
   #camStatus { color: #9cf; font-size: 12px; min-height: 1em; }
+  #lidarStatus { color: #9cf; font-size: 12px; min-height: 1em; }
+  #panel input[type=text] { font: inherit; width: 150px; background: #2c2c33; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 4px 8px; }
+  #panel .seg { display: flex; margin: 8px 0; }
+  #panel .seg button { flex: 1; border-radius: 0; padding: 8px 4px; }
+  #panel .seg button:first-child { border-radius: 6px 0 0 6px; }
+  #panel .seg button:last-child { border-radius: 0 6px 6px 0; }
+  #panel .seg button.on { background: #36c8f0; border-color: #36c8f0; color: #000; font-weight: bold; }
+  /* LiDAR の位置合わせの目印・足の表示 */
+  #lidarOverlay { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; }
+  #lidarOverlay.markers { z-index: 19; }
   [hidden] { display: none !important; }
 
   /* 自動位置合わせ中：光らせる鍵盤だけ真っ白、ほかは真っ黒 */
@@ -159,7 +169,36 @@
   </label>
   <label>連続で鳴る間隔（ms） <input id="cool" type="range" min="50" max="800" step="10" value="250"></label>
 
-  <h3>カメラで足を検出（センサーがないとき）</h3>
+  <h3>足の見つけかた</h3>
+  <div class="seg" id="inputSeg">
+    <button type="button" data-v="touch">タッチだけ</button>
+    <button type="button" data-v="camera">カメラ</button>
+    <button type="button" data-v="lidar">iPhone LiDAR</button>
+  </div>
+  <p class="hint">タッチ・クリック・キーボードは、どれを選んでいても使えます。</p>
+
+  <div id="lidarBox">
+  <h3>iPhone の LiDAR で足を検出</h3>
+  <p class="hint">iPhone（Pro）でアプリ「ふみふみLiDAR」を開いてください。はじめてのときや iPhone を動かしたときは、アプリの「位置合わせ」を押すとここに 1〜4 の目印が出るので、アプリの点をドラッグして合わせます。</p>
+  <div class="seg" id="viaSeg">
+    <button type="button" data-v="wifi">Wi-Fi</button>
+    <button type="button" data-v="usb">USB ケーブル</button>
+  </div>
+  <p class="hint" id="wifiHint">パソコンと iPhone を同じ Wi-Fi につなぎ、アプリの上に出ているアドレスを入れて「つなぐ」を押してください。</p>
+  <p class="hint" id="usbHint">iPhone をケーブルでつなぐと自動でつながります。Mac の start.command から開いたときだけ使えます。</p>
+  <label id="ipRow">iPhone のアドレス <input id="lidarIp" type="text" inputmode="decimal" placeholder="192.168.0.10"></label>
+  <div class="row">
+    <button id="lidarBtn" type="button">つなぐ</button>
+    <button id="lidarMarkBtn" type="button">目印を出す</button>
+  </div>
+  <div id="lidarStatus"></div>
+  <label>見つけた足を表示 <input id="lidarShow" type="checkbox"></label>
+  <label>鳴らすまでの待ち <span><span id="lidarWaitVal"></span> <input id="lidarWait" type="range" min="0" max="200" step="10"></span></label>
+  <p class="hint">短いほどすぐ鳴ります。通りすぎただけの鍵盤が鳴るときは長くしてください。同じ鍵盤を続けてふんでも鳴らないときは、アプリの「床からの高さ（上）」を 10〜12cm に下げてください。</p>
+  </div>
+
+  <div id="cameraBox">
+  <h3>カメラで足を検出</h3>
   <p class="hint">床を映すようにカメラを置いて「カメラを使う」→「自動で位置合わせ」を押してください。鍵盤が1つずつ白く光り、カメラ映像のどこがどの鍵盤かを自動で覚えます（約6秒。その間は鍵盤の上に立たないでください）。プレビューの色分けが鍵盤と合っていればOKです。だれもいない床を覚えて、それと違う所（足）を白く表示します。足がないのに白い所が多いときは、鍵盤の上にだれもいないときに「床を覚えなおす」を押してください。カメラを使っている間は、ふんでも鍵盤は光りません（光をカメラが足とまちがえるため）。</p>
   <div class="row">
     <button id="camBtn" type="button">カメラを使う</button>
@@ -181,6 +220,7 @@
   </div>
   <label>感度 <input id="cSens" type="range" min="1" max="100" value="60"></label>
   <label>カメラの明るさを固定 <input id="camLock" type="checkbox" checked></label>
+  </div>
 
   <h3>操作方法</h3>
   <p class="hint">
@@ -213,6 +253,7 @@
     rot: "0", keyColor: "color", labelMode: "kata", nameSize: 9, glow: true,
     vol: 0.8, tone: "piano", cool: 250,
     cL: 5, cR: 95, cT: 20, cB: 80, cFlip: false, cSens: 60, camId: "", camLock: true,
+    input: "touch", lidarVia: "wifi", lidarIp: "", lidarShow: false, lidarWait: 40,
   };
   let S = { ...DEFAULTS };
   try { Object.assign(S, JSON.parse(localStorage.getItem("floorPiano") || "{}")); } catch (e) {}
@@ -256,8 +297,9 @@
     soft:  { partials: [[1, 1], [2, 0.15]],                                   decay: 1.2, type: "triangle" },
   };
 
-  function playNote(freq) {
-    if (!ctx) return;
+  // needRunning: 音がまだ許可されていないときは鳴らさない（あとでまとめて鳴るのを防ぐ）
+  function playNote(freq, needRunning) {
+    if (!ctx || (needRunning && ctx.state !== "running")) return;
     const t = ctx.currentTime;
     const tone = TONES[S.tone] || TONES.piano;
     const out = ctx.createGain();
@@ -288,11 +330,11 @@
   // ---------- 鍵盤を鳴らす ----------
   const lastHit = new Array(KEYS.length).fill(0);
   const offTimers = new Array(KEYS.length).fill(0);
-  function hit(i) {
+  function hit(i, fromSensor) {
     const now = performance.now();
     if (now - lastHit[i] < S.cool) return;
     lastHit[i] = now;
-    playNote(KEYS[i].freq);
+    playNote(KEYS[i].freq, fromSensor);
     // カメラ検出中に光らせると、その光をカメラが動きとまちがえて
     // 隣の鍵盤が次々に鳴ってしまうので、カメラ使用中は光らせない
     if (!S.glow || stream) return;
@@ -329,8 +371,11 @@
   window.addEventListener("pointercancel", up);
   stage.addEventListener("contextmenu", (e) => e.preventDefault());
 
+  let markers = false;       // LiDAR の位置合わせの目印を出しているか
+
   // ---------- キーボード ----------
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && markers) { setMarkers(false, false); return; }
     if (e.key === "Escape") { $("panel").classList.toggle("open"); return; }
     if (e.target.closest && e.target.closest("#panel")) return;
     if (e.repeat) return;
@@ -380,6 +425,11 @@
     if (msg) $("camStatus").textContent = msg;
     relearnBg();
   });
+
+  bind("lidarShow", null);
+  const paintWait = () => { $("lidarWaitVal").textContent = S.lidarWait + "ms"; };
+  bind("lidarWait", num, paintWait);
+  paintWait();
 
   applyView();
 
@@ -460,17 +510,22 @@
     } catch (e) {}
   }
 
+  let camTry = 0;
   async function startCamera() {
     stopCamera();
+    const my = ++camTry;
     $("camStatus").textContent = "カメラを起動中…";
     try {
       const id = $("camSelect").value || S.camId;
-      stream = await navigator.mediaDevices.getUserMedia({
+      const got = await navigator.mediaDevices.getUserMedia({
         video: id ? { deviceId: { exact: id }, width: 640, height: 480 } : { width: 640, height: 480 },
         audio: false,
       });
+      if (my !== camTry) { got.getTracks().forEach((t) => t.stop()); return; }   // 起動中に切り替えた
+      stream = got;
       video.srcObject = stream;
       await video.play();
+      if (my !== camTry) return;
       const track = stream.getVideoTracks()[0];
       S.camId = track.getSettings().deviceId || "";
       save();
@@ -488,16 +543,19 @@
         relearnBg();
       }, 1500);
     } catch (e) {
+      if (my !== camTry) return;
+      stopCamera();
       $("camStatus").textContent = "カメラを使えませんでした（" + e.name + "）";
-      stream = null;
     }
   }
   function stopCamera() {
+    camTry++;
     if (stream) stream.getTracks().forEach((t) => t.stop());
     stream = null;
+    active.fill(false);
     $("camBtn").textContent = "カメラを使う";
   }
-  $("camBtn").addEventListener("click", () => { initAudio(); stream ? (stopCamera(), $("camStatus").textContent = "") : startCamera(); });
+  $("camBtn").addEventListener("click", () => { initAudio(); stream ? (stopCamera(), $("camStatus").textContent = "止めました") : startCamera(); });
   $("camSelect").addEventListener("change", () => { S.camId = $("camSelect").value; save(); if (stream) startCamera(); });
 
   function grabGray() {
@@ -703,6 +761,215 @@
   }
 
   if (navigator.mediaDevices?.enumerateDevices) listCameras();
+
+  // ---------- iPhone の LiDAR で足を検出 ----------
+  // アプリ「ふみふみLiDAR」が ws://iPhoneのIP:8765 で足の位置（画面の 0〜1 座標）を毎秒約30回送ってくる
+  const LIDAR_PORT = 8765;
+  const LOST_MS = 150;       // これより短い見失いは、同じ足が続いているとみなす（二重に鳴るのを防ぐ）
+  const EDGE = 0.12;         // 鍵盤の境目でふらついても鳴り続けないための余裕（鍵盤の幅に対する割合）
+  const MATCH = 0.09;        // 前のコマからこの距離（画面の幅が 1）までを同じ足とみなす
+  // 目印の位置。アプリの Geometry.swift の calibMarkers と同じ
+  const MARKERS = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]];
+  let ws = null, wsRetry = 0, wsOpen = false;
+  let feet = [], feetAt = 0, tracks = [];
+  let markersByApp = false;
+  const lidarStatus = (s) => { $("lidarStatus").textContent = s; };
+
+  // 画面の場所が、鍵盤のならびの何番目か（0〜8 の小数。2.5 = ミの真ん中）
+  function keyPos(x, y) {
+    const a = S.rot === "90" ? y : S.rot === "180" ? 1 - x : S.rot === "270" ? 1 - y : x;
+    return a * KEYS.length;
+  }
+
+  function onFeet(list) {
+    const now = performance.now();
+    feet = list; feetAt = now;
+    if (markers) { tracks = []; return; }
+    tracks = tracks.filter((t) => now - t.seen <= LOST_MS);
+    // 近い組から順に、前のコマの足と結びつける
+    const ratio = innerHeight / innerWidth, pairs = [];
+    list.forEach((f, i) => tracks.forEach((t) => {
+      const d = Math.hypot(f.x - t.x, (f.y - t.y) * ratio);
+      if (d < MATCH) pairs.push([d, i, t]);
+    }));
+    pairs.sort((a, b) => a[0] - b[0]);
+    const footTrack = new Map(), used = new Set();
+    for (const [, i, t] of pairs) if (!footTrack.has(i) && !used.has(t)) { footTrack.set(i, t); used.add(t); }
+
+    list.forEach((f, i) => {
+      let t = footTrack.get(i);
+      if (!t) { t = { key: -1, since: now, played: true }; tracks.push(t); }
+      t.x = f.x; t.y = f.y; t.seen = now;
+      const pos = keyPos(f.x, f.y);
+      const k = Math.max(0, Math.min(KEYS.length - 1, Math.floor(pos)));
+      // となりの鍵盤へは、境目を少しこえてから移る
+      if (t.key < 0 || (k !== t.key && (pos < t.key - EDGE || pos > t.key + 1 + EDGE))) {
+        t.key = k; t.since = now; t.played = false;
+      }
+      if (!t.played && now - t.since >= S.lidarWait) { t.played = true; hit(t.key, true); }
+    });
+  }
+
+  // USB でつながらない理由を中継に聞いて表示する
+  async function explainUsb(retryId) {
+    let state = "norelay";
+    try { state = (await (await fetch(`http://127.0.0.1:${LIDAR_PORT}/status`, { cache: "no-store" })).json()).state; } catch (e) {}
+    if (S.input !== "lidar" || S.lidarVia !== "usb" || wsOpen || wsRetry !== retryId) return;   // もう状況が変わった
+    const why = {
+      norelay: "USB の中継が動いていません。start.command からピアノを開いてください",
+      nousb: "USB に iPhone が見つかりません。ケーブルと、iPhone の「信頼」を確かめてください",
+      noapp: "iPhone は見つかりました。アプリ「ふみふみLiDAR」を開いてください",
+    }[state];
+    if (why) lidarStatus(why + "（自動でつなぎなおします）");
+  }
+
+  let wsRetrying = false;
+  function lidarConnect() {
+    lidarDisconnect();
+    if (S.input !== "lidar") return;
+    const usb = S.lidarVia === "usb", host = usb ? "127.0.0.1" : S.lidarIp;   // USB は中継（usb-relay.py）につなぐ
+    if (!host) { lidarStatus("iPhone のアドレスを入れて「つなぐ」を押してください"); return; }
+    if (location.protocol === "https:") {
+      lidarStatus("公開ページ（https）からは iPhone につなげません。パソコンに置いた index.html を開いてください");
+      return;
+    }
+    $("lidarBtn").textContent = "切る";
+    if (!wsRetrying) lidarStatus(usb ? "USB でつないでいます…" : `つないでいます… ${host}`);
+    let sock;
+    try { sock = new WebSocket(`ws://${host}:${LIDAR_PORT}`); }
+    catch (e) { lidarDisconnect(); lidarStatus("アドレスがおかしいようです"); return; }
+    ws = sock;
+    const okText = () => (usb ? "iPhone と USB でつながりました" : "iPhone とつながりました") + (ctx && ctx.state === "running" ? "" : "。音を出すには画面を1回クリックしてください");
+    sock.onopen = () => { if (ws === sock) { wsOpen = true; lidarStatus(okText()); } };
+    sock.onmessage = (ev) => {
+      if (ws !== sock) return;
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.type === "feet") onFeet((m.f || []).map((a) => ({ x: a[0], y: a[1], r: a[2] || 0 })));
+      else if (m.type === "calib") setMarkers(!!m.on, true);
+      else if (m.type === "hello") {
+        lidarStatus(m.calibrated ? okText() : "iPhone とつながりました。アプリで「位置合わせ」をしてください");
+        if (m.calib) setMarkers(true, true);
+      }
+    };
+    sock.onclose = () => {
+      if (ws !== sock) return;
+      ws = null; feet = []; tracks = [];
+      if (markersByApp) setMarkers(false, true);
+      lidarStatus(wsOpen ? "iPhone との接続が切れました。つなぎなおしています…"
+                         : usb ? "USB でつないでいます…"
+                         : `つながりません（${host}）。アプリが開いているか、同じ Wi-Fi か確かめてください。つなぎなおしています…`);
+      wsOpen = false;
+      wsRetry = setTimeout(() => { wsRetrying = true; lidarConnect(); wsRetrying = false; }, 2000);
+      if (usb) explainUsb(wsRetry);
+    };
+  }
+  function lidarDisconnect() {
+    clearTimeout(wsRetry); wsRetry = 0;
+    const s = ws; ws = null;
+    if (s) s.close();
+    wsOpen = false; feet = []; tracks = [];
+    if (markersByApp) setMarkers(false, true);
+    $("lidarBtn").textContent = "つなぐ";
+  }
+  $("lidarIp").value = S.lidarIp;
+  $("lidarBtn").addEventListener("click", () => {
+    initAudio();
+    if (ws || wsRetry) { lidarDisconnect(); lidarStatus("切りました"); return; }
+    S.lidarIp = $("lidarIp").value.trim().replace(/^wss?:\/\//, "").replace(/[:/].*$/, "");
+    $("lidarIp").value = S.lidarIp;
+    save();
+    lidarConnect();
+  });
+  function paintVia() {
+    const usb = S.lidarVia === "usb";
+    $("viaSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.lidarVia));
+    $("usbHint").hidden = !usb; $("wifiHint").hidden = usb; $("ipRow").hidden = usb;
+  }
+  paintVia();
+  $("viaSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.dataset.v === S.lidarVia) return;
+    initAudio();
+    S.lidarVia = b.dataset.v; save(); paintVia();
+    lidarConnect();
+  });
+  $("lidarIp").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    lidarDisconnect();
+    $("lidarBtn").click();
+  });
+  $("lidarMarkBtn").addEventListener("click", () => setMarkers(!markers, false));
+
+  // 目印と、見つけた足の表示
+  const overlay = document.createElement("canvas");
+  overlay.id = "lidarOverlay";
+  document.body.appendChild(overlay);
+  const octx = overlay.getContext("2d");
+  function setMarkers(on, byApp) {
+    markers = on; markersByApp = on && byApp;
+    tracks = [];
+    overlay.classList.toggle("markers", on);
+    $("lidarMarkBtn").textContent = on ? "目印を消す" : "目印を出す";
+  }
+  function drawOverlay() {
+    requestAnimationFrame(drawOverlay);
+    const show = markers || (S.input === "lidar" && S.lidarShow);
+    overlay.hidden = !show;
+    if (!show) return;
+    const dpr = devicePixelRatio || 1, w = innerWidth, h = innerHeight;
+    if (overlay.width !== Math.round(w * dpr) || overlay.height !== Math.round(h * dpr)) {
+      overlay.width = Math.round(w * dpr); overlay.height = Math.round(h * dpr);
+    }
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.clearRect(0, 0, w, h);
+    octx.textAlign = "center"; octx.textBaseline = "middle";
+    if (markers) {
+      octx.fillStyle = "#000"; octx.fillRect(0, 0, w, h);
+      const r = Math.min(w, h) * 0.07;
+      MARKERS.forEach(([u, v], i) => {
+        const x = u * w, y = v * h;
+        octx.fillStyle = "#fff"; octx.beginPath(); octx.arc(x, y, r, 0, Math.PI * 2); octx.fill();
+        octx.fillStyle = "#000"; octx.beginPath(); octx.arc(x, y, r * 0.18, 0, Math.PI * 2); octx.fill();
+        octx.fillStyle = "#fff"; octx.font = `bold ${r * 1.3}px sans-serif`;
+        octx.fillText(String(i + 1), x + Math.sign(0.5 - u) * r * 2, y + Math.sign(0.5 - v) * r * 1.6);
+      });
+      const fs = Math.min(Math.min(w, h) * 0.035, w / 34);
+      octx.fillStyle = "#fff"; octx.font = `bold ${fs}px sans-serif`;
+      octx.fillText("iPhone の画面で、4 つの点をドラッグして", w / 2, h / 2 - fs * 1.4);
+      octx.fillText("白い円の真ん中に、同じ番号の点を合わせて「決定」", w / 2, h / 2);
+      octx.font = `${fs * 0.7}px sans-serif`;
+      octx.fillText(markersByApp ? "（終わると自動で消えます）" : "（Esc で消えます）", w / 2, h / 2 + fs * 1.4);
+    } else if (performance.now() - feetAt < 300) {
+      octx.fillStyle = "rgba(0,0,0,0.45)"; octx.strokeStyle = "#fff"; octx.lineWidth = 4;
+      for (const f of feet) {
+        octx.beginPath(); octx.arc(f.x * w, f.y * h, Math.max(14, f.r * w), 0, Math.PI * 2); octx.fill(); octx.stroke();
+      }
+    }
+  }
+  requestAnimationFrame(drawOverlay);
+
+  // ---------- 足の見つけかたの切り替え（同時に動くのは 1 つだけ） ----------
+  function setInput(v) {
+    S.input = ["touch", "camera", "lidar"].includes(v) ? v : "touch";
+    save();
+    $("inputSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.input));
+    $("cameraBox").hidden = S.input !== "camera";
+    $("lidarBox").hidden = S.input !== "lidar";
+    stopCamera();
+    lidarDisconnect();
+    if (markers) setMarkers(false, false);
+    if (S.input === "camera") startCamera();
+    if (S.input === "lidar") lidarConnect();
+  }
+  $("inputSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || calibrating || b.dataset.v === S.input) return;
+    initAudio();
+    setInput(b.dataset.v);
+  });
+  // 前に選んだ方法で始める。start.bat から開いたときは、ここから音も出る
+  if (S.input !== "touch") initAudio();
+  setInput(S.input);
 })();
 </script>
 </body>
